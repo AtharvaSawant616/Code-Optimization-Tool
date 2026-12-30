@@ -19,6 +19,7 @@ import tempfile
 
 #extensions=[".py",".ts"] #
 LANGUAGES={".py":"Python",".ts":"TypeScript"}
+RUNNERS={".py":[sys.executable],".ts":["node","--experimental-strip-types"]}
 def code_reader():
     root = tk.Tk()
     root.withdraw()
@@ -91,7 +92,7 @@ def optimize(ext,code,report):
     user_prompt = 'You are an expert code optimizer. You need to read the code provided to you,' \
     ' analyze it completely (including the code file extension) and optimize it for better quality and maintainability in a production environment' \
     f' without altering the main functionality or breaking anything. Here is the code:{code}, here is the syntax language:{language},' \
-    f' and here is the report:{report}. ONLY return the complete {language} code, and give complete explanations of what was optimized and why by writing comments next to any line of code.' \
+    f' and here is the report:{report}. ONLY return the complete {language} code.' \
     ' -DO NOT use any assumptions.' \
     ' -DO NOT write any invalid syntax.' \
     ' -DO NOT change the original output in any way.' \
@@ -145,6 +146,33 @@ def show_code(old,new):
     else:
         print("No difference in code.")    
 
+#run_code and compare_outputs are written to ensure the output and thus the code functionality is same when the code structure is changed.
+def run_code(ext,code):
+    command = RUNNERS.get(ext)
+    if command is None or shutil.which(command[0]) is None:
+        return None, f"Cannot execute {ext} file, runner not found."
+    with tempfile.TemporaryDirectory() as folder:
+        script = Path(folder)/f"script{ext}"
+        script.write_text(code,encoding="utf-8")
+        try:
+            result = subprocess.run(command+[str(script)],capture_output=True,text=True,timeout=10,stdin=subprocess.DEVNULL,cwd=folder)
+        except subprocess.TimeoutExpired:
+            return None, "Timed out"
+        if result.returncode != 0:
+            return None, f"Crashed:{result.stderr.strip()[-300:]}"
+        return result.stdout,None
+
+def compare_outputs(ext,old_code,new_code):
+    old_out,old_err = run_code(ext,old_code)
+    if old_err:
+        return None, f"Error in old code:{old_err}"
+    new_out, new_err = run_code(ext,new_code)
+    if new_err:
+        return False, f"Error in new code:{new_err}"
+    if old_out == new_out:
+        return True,"Output of both codes is identical."
+    return False,f"Output differs.\nOld output:\n{old_out}\n\nNew output:\n{new_out}" 
+
 def main():
     code, file_path = code_reader()
     if code is None or file_path is None:
@@ -171,6 +199,9 @@ def main():
         print("The model returned invalid code:",error2)
         return None
     show_code(code,new_code)
+    if input("Do you want to run both versions & compare their outputs?(y/n):").strip().lower() == "y":
+        same, message = compare_outputs(ext,code,new_code)
+        print(message)
     report2 = analyze(ext, new_code)
     print("Old code analysis:",report)
     print("New code analysis:",report2)
